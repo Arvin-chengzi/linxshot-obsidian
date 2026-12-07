@@ -1,0 +1,12 @@
+/* The shared viewer inside an Obsidian pane, in the app's own colors. */
+.workspace-leaf-content[data-type="linxshot-capture"] .view-content.linxshot-view { padding: 0; overflow: hidden; }
+.linxshot-view.lxv {
+  --lxv-bg: var(--background-secondary);
+  --lxv-surface: var(--background-primary);
+  --lxv-border: var(--background-modifier-border);
+  --lxv-text: var(--text-normal);
+  --lxv-muted: var(--text-muted);
+  --lxv-accent: var(--interactive-accent);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+}
