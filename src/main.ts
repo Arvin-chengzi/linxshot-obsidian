@@ -449,12 +449,12 @@ export default class LinxshotPlugin extends Plugin {
     // A phone cannot decode a long capture whole (the result comes out black): only the rows
     // of the box are read.
     if (Platform.isMobile && isLargePng(capture.manifest.image)) {
-      const png = await cropPng(activeDocument, capture.image, box);
+      const png = await cropPng(() => createEl('canvas'), capture.image, box);
       if (png) return png;
     }
     const bitmap = await createImageBitmap(capture.image, box.x, box.y, box.width, box.height);
     try {
-      const canvas = activeDocument.createElement('canvas');
+      const canvas = createEl('canvas');
       canvas.width = box.width;
       canvas.height = box.height;
       canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
@@ -738,7 +738,7 @@ class LinxshotSettingTab extends PluginSettingTab {
     let templateInput: { setValue(value: string): unknown } | undefined;
     const sizeRow = (name: string, desc: string, key: 'embedWidth' | 'embedHeight', placeholder: string): SettingsRow => ({
       name, desc,
-      add: setting => setting.addText(input => {
+      add: setting => void setting.addText(input => {
         input.inputEl.type = 'number';
         input.inputEl.min = '0';
         input.setPlaceholder(placeholder).setValue(plugin.settings[key] ? String(plugin.settings[key]) : '')
@@ -761,14 +761,14 @@ class LinxshotSettingTab extends PluginSettingTab {
           },
           {
             name: text.folder, desc: text.folderDescription,
-            add: setting => setting.addText(input => input
+            add: setting => void setting.addText(input => input
               .setPlaceholder(DEFAULT_SETTINGS.folder)
               .setValue(plugin.settings.folder)
               .onChange(async value => { plugin.settings.folder = folderPath(value); await save(); })),
           },
           {
             name: text.createNote, desc: text.createNoteDescription,
-            add: setting => setting.addToggle(toggle => toggle
+            add: setting => void setting.addToggle(toggle => toggle
               .setValue(plugin.settings.createNote)
               .onChange(async value => { plugin.settings.createNote = value; await save(); })),
           },
@@ -779,13 +779,13 @@ class LinxshotSettingTab extends PluginSettingTab {
         rows: [
           {
             name: text.moveNotes, desc: text.moveNotesDescription,
-            add: setting => setting.addToggle(toggle => toggle
+            add: setting => void setting.addToggle(toggle => toggle
               .setValue(plugin.settings.moveNotes)
               .onChange(async value => { plugin.settings.moveNotes = value; await save(); })),
           },
           {
             name: text.noteTemplate, desc: text.noteTemplateDescription,
-            add: setting => setting
+            add: setting => void setting
               .addText(input => {
                 templateInput = input;
                 input.setPlaceholder(text.noteTemplatePlaceholder).setValue(plugin.settings.noteTemplate)
@@ -805,7 +805,7 @@ class LinxshotSettingTab extends PluginSettingTab {
           sizeRow(text.embedHeight, text.embedHeightDescription, 'embedHeight', '600'),
           {
             name: text.markReferences, desc: text.markReferencesDescription,
-            add: setting => setting.addToggle(toggle => toggle
+            add: setting => void setting.addToggle(toggle => toggle
               .setValue(plugin.settings.markReferences)
               .onChange(async value => { plugin.settings.markReferences = value; await save(); plugin.refreshMarks(); })),
           },
@@ -1001,6 +1001,7 @@ class CaptureView extends FileView {
       this.capture = capture;
       this.viewer = mountCaptureViewer(this.contentEl, capture, capture.image, {
         strings,
+        makeElement: tag => createEl(tag),
         openLink: url => window.open(url, '_blank'),
         // Drawing a long capture enlarged at once restarts the app on phones.
         tileLargeImages: Platform.isMobile,
@@ -1030,7 +1031,7 @@ class CaptureView extends FileView {
       this.updateMarks();
     } catch (error) {
       console.error(error);
-      if (this.file === file) showCaptureViewerMessage(this.contentEl, errorMessage(error, strings));
+      if (this.file === file) showCaptureViewerMessage(this.contentEl, errorMessage(error, strings), tag => createEl(tag));
     }
   }
 

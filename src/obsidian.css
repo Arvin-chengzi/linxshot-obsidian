@@ -83,7 +83,8 @@
 .linxshot-search-snippet mark { background: var(--text-highlight-bg); color: var(--text-normal); }
 
 /* The capture wall. */
-.linxshot-gallery { display: flex; flex-direction: column; padding: 0 !important; }
+.linxshot-gallery { display: flex; flex-direction: column; }
+.workspace-leaf-content[data-type="linxshot-gallery"] .view-content { padding: 0; }
 .linxshot-gallery-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); padding: var(--size-4-3) var(--size-4-4); border-bottom: 1px solid var(--background-modifier-border); }
 .linxshot-gallery-filter { flex: 1 1 200px; min-width: 140px; }
 .linxshot-gallery-size { width: 110px; }

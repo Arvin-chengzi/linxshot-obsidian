@@ -2,9 +2,9 @@ import './capture-viewer.css';
 import { isCaptureFileUrl, type CaptureFile, type CaptureFileLine, type CaptureFileLink, type CaptureFileRect } from './capture-file-format';
 import { countEachMatch, highlightMatches } from './capture-text';
 import type { CaptureViewerStrings } from './capture-viewer-strings';
-import { joinPageText, textSpanLayout, type TextPoint } from './page-text';
+import { joinPageText, textSpanLayout, withLineHeight, type TextPoint } from './page-text';
 import { isLargePng, pngStrips } from './png-strips';
-import { textMeasurer } from './measure-text';
+import { fontHeights, textMeasurer } from './measure-text';
 import { VisibleIndex } from './visible-index';
 import { getHotspotZIndexes } from './viewer-hotspots';
 
@@ -15,6 +15,8 @@ import { getHotspotZIndexes } from './viewer-hotspots';
 
 export interface CaptureViewerHost {
   strings: CaptureViewerStrings;
+  /** How the viewer's elements are made. */
+  makeElement: MakeElement;
   /** Called with an address already checked to be http(s). */
   openLink(url: string): void;
   /** Defaults to the Clipboard API, then the copy command. */
@@ -59,9 +61,12 @@ const MAX_MATCHES = 2000;
 /** Recent searches offered as buttons at most. */
 const MAX_RECENT = 10;
 
-export function showCaptureViewerMessage(root: HTMLElement, message: string) {
+/** Makes an element in the host's own way: Obsidian's createEl, or document.createElement. */
+export type MakeElement = <K extends keyof HTMLElementTagNameMap>(tag: K) => HTMLElementTagNameMap[K];
+
+export function showCaptureViewerMessage(root: HTMLElement, message: string, makeElement: MakeElement) {
   root.classList.add('lxv');
-  const box = root.ownerDocument.createElement('div');
+  const box = makeElement('div');
   box.className = 'lxv-message';
   box.textContent = message;
   root.replaceChildren(box);
@@ -88,7 +93,8 @@ export interface CaptureViewerHandle {
 export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imageBlob: Blob, host: CaptureViewerHost): CaptureViewerHandle {
   const doc = root.ownerDocument;
   const win = doc.defaultView ?? window;
-  const measureText = textMeasurer(doc);
+  const measureText = textMeasurer(() => host.makeElement('canvas'));
+  const fontHeight = fontHeights(() => host.makeElement('canvas'));
   const text = host.strings;
   const copyText = (value: string): Promise<boolean> => host.copyText
     ? host.copyText(value)
@@ -103,7 +109,7 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     cleanups.push(() => doc.removeEventListener(type, handler));
   };
   const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = ''): HTMLElementTagNameMap[K] => {
-    const node = doc.createElement(tag);
+    const node = host.makeElement(tag);
     if (className) node.className = className;
     return node;
   };
@@ -485,7 +491,7 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
   const shownLines = new Map<number, HTMLSpanElement>();
 
   function lineElement(line: CaptureFileLine, index: number): HTMLSpanElement {
-    const layout = textSpanLayout(line, measureText);
+    const layout = textSpanLayout(line, measureText, fontHeight);
     const span = element('span', line.vertical ? 'lxv-vertical' : '');
     span.dataset.line = String(index);
     span.dir = line.rtl ? 'rtl' : 'ltr';
@@ -495,7 +501,7 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     if (rtl) span.style.right = `${space.width - line.rect.x - line.rect.width}px`;
     else span.style.left = `${line.rect.x}px`;
     span.style.top = `${line.rect.y}px`;
-    span.style.font = layout.font;
+    span.style.font = withLineHeight(layout.font, layout.lineHeight);
     span.style.fontSize = `${layout.fontSize}px`;
     span.style.transformOrigin = rtl ? '100% 0' : '0 0';
     span.style.transform = `scale(${layout.scaleX}, ${layout.scaleY})`;
@@ -568,7 +574,7 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
       const line = lines[Number(span.dataset.line)];
       const natural = line.vertical ? sizes[at][1] : sizes[at][0];
       if (!(natural > 0)) return;
-      const layout = textSpanLayout(line, measureText);
+      const layout = textSpanLayout(line, measureText, fontHeight);
       const along = (line.vertical ? line.rect.height : line.rect.width) / natural;
       span.style.transform = line.vertical ? `scale(${layout.scaleX}, ${along})` : `scale(${along}, ${layout.scaleY})`;
     });
@@ -951,7 +957,7 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
   async function cutIntoTiles() {
     const made: Array<{ top: number; height: number; url: string }> = [];
     const drop = () => made.forEach(tile => URL.revokeObjectURL(tile.url));
-    const canvas = doc.createElement('canvas');
+    const canvas = host.makeElement('canvas');
     // Until the pieces are made the picture cannot be zoomed in: say so, with how far along.
     const hint = element('div', 'lxv-region-hint lxv-tiling-hint');
     const progress = (rows: number) => { hint.textContent = text.preparingZoom.replace('{percent}', String(Math.round((rows / manifest.image.height) * 100))); };

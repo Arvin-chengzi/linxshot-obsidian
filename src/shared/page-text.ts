@@ -157,9 +157,11 @@ function noSpaceBetween(before: string, after: string): boolean {
 }
 
 /** How to draw a line as selectable text over the image: in the line's own font, then
- * stretched so it covers exactly the line's box. */
-export interface TextSpanLayout { font: string; fontSize: number; scaleX: number; scaleY: number }
-export function textSpanLayout(line: TextLine, measure: MeasureText): TextSpanLayout {
+ * stretched so it covers exactly the line's box. `lineHeight` is the height the span is
+ * given before stretching: the font's own height when `fontHeight` tells it (a selection is
+ * drawn that tall, so lines then neither overlap nor leave gaps), else its size. */
+export interface TextSpanLayout { font: string; fontSize: number; lineHeight: number; scaleX: number; scaleY: number }
+export function textSpanLayout(line: TextLine, measure: MeasureText, fontHeight?: (font: string) => number): TextSpanLayout {
   const font = line.font || FALLBACK_FONT;
   const parsed = Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1]);
   const fontSize = parsed > 0 ? parsed : 16;
@@ -167,6 +169,15 @@ export function textSpanLayout(line: TextLine, measure: MeasureText): TextSpanLa
   const along = line.vertical ? line.rect.height : line.rect.width;
   const across = line.vertical ? line.rect.width : line.rect.height;
   const stretch = advance > 0 ? along / advance : 1;
-  const thick = across / fontSize;
-  return line.vertical ? { font, fontSize, scaleX: thick, scaleY: stretch } : { font, fontSize, scaleX: stretch, scaleY: thick };
+  const height = fontHeight?.(font);
+  const lineHeight = height && height > 0 ? height : fontSize;
+  const thick = across / lineHeight;
+  return line.vertical ? { font, fontSize, lineHeight, scaleX: thick, scaleY: stretch } : { font, fontSize, lineHeight, scaleX: stretch, scaleY: thick };
+}
+
+/** A font shorthand with the line height `lineHeight` (px): the shorthand alone resets it to
+ * normal. Captured fonts usually carry the page's own line height ("16px / 26px"): it is
+ * replaced. */
+export function withLineHeight(font: string, lineHeight: number): string {
+  return font.replace(/(\d(?:\.\d+)?(?:px|pt|em|rem|%))(?:\s*\/\s*[^\s,]+)?(?=\s)/, `$1/${lineHeight}px`);
 }

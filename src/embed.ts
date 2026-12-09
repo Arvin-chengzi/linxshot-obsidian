@@ -103,7 +103,7 @@ class CaptureEmbed extends Component {
         width: `${((right - left) / space.width) * 100}%`, height: `${((bottom - top) / space.height) * 100}%`,
       });
       const box = imageBox({ x: left, y: top, width: right - left, height: bottom - top }, space, manifest.image);
-      void cropPng(this.containerEl.doc, capture.image, box).then(png => {
+      void cropPng(() => createEl('canvas'), capture.image, box).then(png => {
         if (!png || this.unloaded) return;
         this.partUrl = URL.createObjectURL(png);
         part.src = this.partUrl;

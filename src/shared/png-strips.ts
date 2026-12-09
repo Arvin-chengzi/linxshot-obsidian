@@ -101,9 +101,9 @@ export function isLargePng(image: { type: string; width: number; height: number 
 
 /** A box of a PNG (image pixels) as a PNG of its own, reading only the rows down to the box's
  * bottom, a few at a time, so the whole picture is never decoded at once. Null when the
- * picture is not a PNG this reads. */
-export async function cropPng(doc: Document, image: Blob, box: { x: number; y: number; width: number; height: number }): Promise<Blob | null> {
-  const canvas = doc.createElement('canvas');
+ * picture is not a PNG this reads. `makeCanvas` is the host's own way of making a canvas. */
+export async function cropPng(makeCanvas: () => HTMLCanvasElement, image: Blob, box: { x: number; y: number; width: number; height: number }): Promise<Blob | null> {
+  const canvas = makeCanvas();
   canvas.width = box.width;
   canvas.height = box.height;
   try {

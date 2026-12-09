@@ -43,9 +43,7 @@
 .lxv-text-content { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .lxv-text-content > span {
   position: absolute; color: transparent; white-space: pre; letter-spacing: normal; word-spacing: normal;
-  text-transform: none; text-indent: 0; cursor: text; user-select: text; z-index: 1;
-  /* Wins over the line height that the inline font shorthand sets. */
-  line-height: 1 !important;
+  text-transform: none; cursor: text; user-select: text; z-index: 1;
 }
 .lxv-text-content > span.lxv-vertical { writing-mode: vertical-rl; text-orientation: mixed; }
 .lxv-text-content > span::selection { background: #2563eb4d; color: transparent; }

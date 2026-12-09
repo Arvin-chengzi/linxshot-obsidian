@@ -1,7 +1,7 @@
 {
   "id": "linxshot",
   "name": "Linxshot",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "minAppVersion": "1.8.7",
   "description": "Open Linxshot captures (.lxshot) with clickable links and selectable page text, turn them into searchable notes, and receive captures sent from the Linxshot browser extension.",
   "author": "Linxshot",
