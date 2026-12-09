@@ -132,6 +132,15 @@ function findMatches(lines: readonly TextLine[], query: string, options: MatchOp
   return matches;
 }
 
+/** Where a match is in the text: from `start` on line `line` to `end` on line `endLine`
+ * (UTF-16 offsets in the stored line text; `endLine` is the next line for a wrapped match). */
+export interface TextMatch { line: number; start: number; endLine: number; end: number }
+
+/** Every match of `query`, in page order, found exactly as the viewer finds them. */
+export function findTextMatches(lines: readonly TextLine[], query: string, options?: MatchOptions): TextMatch[] {
+  return findMatches(lines, query, options).map(({ first, last }) => ({ line: first.line, start: first.start, endLine: last.line, end: last.end }));
+}
+
 /** Number of matches of `query`, counted exactly as the viewer highlights them. */
 export function countMatches(lines: readonly TextLine[], query: string, options?: MatchOptions): number {
   return findMatches(lines, query, options).length;
@@ -190,12 +199,21 @@ export function parseTextLines(value: string | undefined): TextLine[] {
   try {
     const parsed: unknown = JSON.parse(value);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((line): line is TextLine => typeof line?.text === 'string' && typeof line?.rect === 'object' && line.rect !== null
-      && [line.rect.x, line.rect.y, line.rect.width, line.rect.height].every(Number.isFinite)
-      && (line.font === undefined || (typeof line.font === 'string' && line.font.length < 300))
-      && (line.rtl === undefined || typeof line.rtl === 'boolean') && (line.vertical === undefined || typeof line.vertical === 'boolean')
-      && (line.spaces === undefined || (Number.isInteger(line.spaces) && line.spaces >= 0 && line.spaces <= 3)));
+    return (parsed as unknown[]).filter(isTextLine);
   } catch { return []; }
+}
+
+type Unchecked<T> = { [K in keyof T]?: unknown };
+
+function isTextLine(value: unknown): value is TextLine {
+  if (typeof value !== 'object' || value === null) return false;
+  const line = value as Unchecked<TextLine>;
+  if (typeof line.text !== 'string' || typeof line.rect !== 'object' || line.rect === null) return false;
+  const rect = line.rect as Unchecked<Rect>;
+  return [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)
+    && (line.font === undefined || (typeof line.font === 'string' && line.font.length < 300))
+    && (line.rtl === undefined || typeof line.rtl === 'boolean') && (line.vertical === undefined || typeof line.vertical === 'boolean')
+    && (line.spaces === undefined || (Number.isInteger(line.spaces) && (line.spaces as number) >= 0 && (line.spaces as number) <= 3));
 }
 
 /** Collects lines across scroll frames. Each line belongs to the frame strip that holds

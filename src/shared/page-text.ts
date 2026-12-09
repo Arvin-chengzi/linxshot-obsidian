@@ -45,7 +45,7 @@ function flowBox({ rect, rtl, vertical }: TextLine): FlowBox {
 const thickness = (box: FlowBox) => box.b1 - box.b0;
 
 /** Scripts written without spaces between words. Korean uses spaces, so it is not here. */
-const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}　-〿＀-￯]/u;
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\u3000-\u303F\uFF00-\uFFEF]/u;
 
 /** Where a line ends and the next begins, in copied text. */
 export interface TextPoint { line: number; offset: number }

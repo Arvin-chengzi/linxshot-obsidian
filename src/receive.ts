@@ -47,8 +47,8 @@ export async function receiveCapture(bytes: Uint8Array, options: ReceiveOptions)
   }
   const folder = folderPath(options.folder);
   if (folder && !options.vault.exists(folder)) await options.vault.createFolder(folder);
-  const path = `${freeBaseName(folder, vaultFileName(capture.manifest.name), options.vault.exists)}.lxshot`;
-  await options.vault.createBinary(path, bytes.slice().buffer as ArrayBuffer);
+  const path = `${freeBaseName(folder, vaultFileName(capture.manifest.name), at => options.vault.exists(at))}.lxshot`;
+  await options.vault.createBinary(path, bytes.slice().buffer);
   // The capture is kept even if its note cannot be written; the note can be made later.
   if (options.createNote) await options.createNote(path, capture).catch(error => console.error(error));
   return path;

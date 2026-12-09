@@ -3,7 +3,8 @@ import { isCaptureFileUrl, type CaptureFile, type CaptureFileLine, type CaptureF
 import { countEachMatch, highlightMatches } from './capture-text';
 import type { CaptureViewerStrings } from './capture-viewer-strings';
 import { joinPageText, textSpanLayout, type TextPoint } from './page-text';
-import { measureText } from './measure-text';
+import { isLargePng, pngStrips } from './png-strips';
+import { textMeasurer } from './measure-text';
 import { VisibleIndex } from './visible-index';
 import { getHotspotZIndexes } from './viewer-hotspots';
 
@@ -24,12 +25,34 @@ export interface CaptureViewerHost {
   /** The host's recent searches, newest first, such as Eagle's search history: those that
    * occur in the capture are offered as buttons, and the first is found on open. */
   searches?: readonly string[];
+  /** Where a link leads in the host instead of the browser, such as another capture of the
+   * linked page: a click goes there, and the popup offers both. Asked once per link. */
+  linkTarget?(url: string): CaptureViewerLinkTarget | undefined;
+  /** A button shown next to selected page text, such as Obsidian's "Quote". */
+  selectionAction?: { label: string; run(selection: CaptureViewerSelection): void };
+  /** Phones: a long capture is drawn as pieces, only those near the screen, since drawing
+   * the whole picture enlarged runs out of memory and the app restarts. Zoom stays at the
+   * fit width until the pieces are made. */
+  tileLargeImages?: boolean;
 }
+
+/** A link's place in the host: `label` names it on the popup's button, `browserLabel` the
+ * button that opens the page in the browser instead. */
+export interface CaptureViewerLinkTarget { label: string; browserLabel: string; open(): void }
+
+/** A box the host marks on the capture, such as a part quoted or embedded in a note: drawn
+ * faintly, with a button at its corner named `label` that calls `open`. */
+export interface CaptureViewerMark { rect: CaptureFileRect; label: string; open(event: MouseEvent): void }
+
+/** Selected page text, in reading order, and the box of the lines it runs through. */
+export interface CaptureViewerSelection { text: string; rect: CaptureFileRect }
 
 /** Boxes taller than this (page px) are checked on every scroll instead of indexed. */
 const TALL_BOX = 1200;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
+/** Rows of the picture in each piece. */
+const TILE_ROWS = 1024;
 const ZOOM_STEP = 1.25;
 /** Matches drawn at most; a one-letter search on a long page could find tens of thousands. */
 const MAX_MATCHES = 2000;
@@ -44,12 +67,32 @@ export function showCaptureViewerMessage(root: HTMLElement, message: string) {
   root.replaceChildren(box);
 }
 
+/** Removes the viewer again when called; its methods let the host read and set where it is. */
+export interface CaptureViewerHandle {
+  (): void;
+  /** Lets the user drag a box over the capture, showing `hint` meanwhile. Resolves with the
+   * box in page (CSS) pixels, or nothing when cancelled with Esc (or by another call). */
+  selectRegion(hint: string): Promise<CaptureFileRect | undefined>;
+  /** Finds `query` as the find bar does and shows its match number `index` (from 0). */
+  find(query: string, index?: number): void;
+  /** The page text selected now, if any. */
+  selectedText(): CaptureViewerSelection | undefined;
+  /** Marks a box of the capture (page pixels), such as a quoted passage, and scrolls to it.
+   * The mark goes when the capture is clicked. */
+  showRegion(rect: CaptureFileRect): void;
+  /** Replaces the host's marks (see CaptureViewerMark); an empty list removes them. */
+  setMarks(marks: readonly CaptureViewerMark[]): void;
+}
+
 /** Draws the capture into `root` and returns a function that removes it again. */
-export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imageBlob: Blob, host: CaptureViewerHost): () => void {
+export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imageBlob: Blob, host: CaptureViewerHost): CaptureViewerHandle {
   const doc = root.ownerDocument;
   const win = doc.defaultView ?? window;
+  const measureText = textMeasurer(doc);
   const text = host.strings;
-  const copyText = host.copyText ?? ((value: string) => copyWithBrowser(doc, value));
+  const copyText = (value: string): Promise<boolean> => host.copyText
+    ? host.copyText(value)
+    : win.navigator.clipboard.writeText(value).then(() => true, () => false);
   const { manifest } = capture;
   const { space } = manifest;
   const links = manifest.links;
@@ -171,6 +214,11 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
   let zoom = 1;
   let scale = 1;
   const fitScale = () => Math.min(1, Math.max(1, scroller.clientWidth - 32) / space.width);
+  /** A large picture, on hosts that ask, is drawn as pieces (see cutIntoTiles). */
+  const tiling = !!host.tileLargeImages && isLargePng(manifest.image);
+  let tiles: Array<{ top: number; height: number; url: string; element?: HTMLImageElement }> | undefined;
+  /** No zooming in on a picture that is to be cut into pieces until it has been. */
+  const maxZoom = () => (tiling && !tiles ? 1 : MAX_ZOOM);
 
   function layout() {
     const next = fitScale() * zoom;
@@ -188,24 +236,30 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     zoomLabel.textContent = percent;
     zoomLabel.setAttribute('aria-label', `${text.fitWidth} (${percent})`);
     zoomOut.disabled = zoom <= MIN_ZOOM;
-    zoomIn.disabled = zoom >= MAX_ZOOM;
+    zoomIn.disabled = zoom >= maxZoom() - 0.001;
     update();
   }
 
   /** Zooms keeping the page point under `at` (client coordinates; default the view's
    * center) where it is on screen. */
-  function zoomTo(next: number, at?: { x: number; y: number }) {
+  function zoomTo(next: number, at?: { x: number; y: number }, page = pageAt(at)) {
     const view = scroller.getBoundingClientRect();
     const x = (at?.x ?? view.left + view.width / 2) - view.left;
     const y = (at?.y ?? view.top + view.height / 2) - view.top;
-    const pageX = (scroller.scrollLeft + x - stage.offsetLeft) / scale;
-    const pageY = (scroller.scrollTop + y - stage.offsetTop) / scale;
+    const { x: pageX, y: pageY } = page;
     // Close to 100% snaps to it, so stepping or pinching gets back there exactly.
-    zoom = Math.abs(next - 1) < 0.02 ? 1 : Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+    zoom = Math.abs(next - 1) < 0.02 ? 1 : Math.min(maxZoom(), Math.max(MIN_ZOOM, next));
     hidePopup();
     layout();
     scroller.scrollLeft = stage.offsetLeft + pageX * scale - x;
     scroller.scrollTop = stage.offsetTop + pageY * scale - y;
+  }
+  /** The page point under `at` (client coordinates; default the view's center). */
+  function pageAt(at?: { x: number; y: number }) {
+    const view = scroller.getBoundingClientRect();
+    const x = (at?.x ?? view.left + view.width / 2) - view.left;
+    const y = (at?.y ?? view.top + view.height / 2) - view.top;
+    return { x: (scroller.scrollLeft + x - stage.offsetLeft) / scale, y: (scroller.scrollTop + y - stage.offsetTop) / scale };
   }
   function zoomBy(factor: number) {
     const next = zoom * factor;
@@ -220,6 +274,32 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     const delta = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY;
     zoomTo(zoom * Math.exp(-Math.max(-300, Math.min(300, delta)) * 0.002), { x: event.clientX, y: event.clientY });
   }, { passive: false });
+
+  // Two fingers on a touch screen zoom too. The page point first under the fingers stays
+  // under them, so moving them while pinching also pans.
+  let pinch: { distance: number; zoom: number; page: { x: number; y: number } } | undefined;
+  let pinchFrame = 0;
+  const fingers = (touches: TouchList) => {
+    const [a, b] = [touches[0], touches[1]];
+    return { at: { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }, distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+  };
+  scroller.addEventListener('touchstart', event => {
+    if (event.touches.length !== 2) { pinch = undefined; return; }
+    const { at, distance } = fingers(event.touches);
+    pinch = { distance: Math.max(1, distance), zoom, page: pageAt(at) };
+  }, { passive: true });
+  scroller.addEventListener('touchmove', event => {
+    if (!pinch || event.touches.length !== 2) return;
+    event.preventDefault();
+    const { at, distance } = fingers(event.touches);
+    const start = pinch;
+    win.cancelAnimationFrame(pinchFrame);
+    pinchFrame = win.requestAnimationFrame(() => zoomTo(start.zoom * distance / start.distance, at, start.page));
+  }, { passive: false });
+  const endPinch = (event: TouchEvent) => { if (event.touches.length < 2) pinch = undefined; };
+  scroller.addEventListener('touchend', endPinch);
+  scroller.addEventListener('touchcancel', endPinch);
+  cleanups.push(() => win.cancelAnimationFrame(pinchFrame));
 
   /** Keys reach the viewer when focus is inside it, or when the host says its view is the
    * active one and focus is not in some other text field (a freshly opened view has no
@@ -253,11 +333,18 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
   const linkIndex = new VisibleIndex(links.map(link => link.rect), TALL_BOX);
   const linkStack = getHotspotZIndexes(links);
   const shownLinks = new Map<number, HTMLAnchorElement>();
+  const linkTargets = new Map<number, CaptureViewerLinkTarget | undefined>();
+  const targetOf = (index: number) => {
+    if (!host.linkTarget) return undefined;
+    if (!linkTargets.has(index)) linkTargets.set(index, isCaptureFileUrl(links[index].url) ? host.linkTarget(links[index].url) : undefined);
+    return linkTargets.get(index);
+  };
 
   function linkElement(link: CaptureFileLink, index: number): HTMLAnchorElement {
     const anchor = element('a', 'lxv-hotspot');
     anchor.href = link.url;
     anchor.dataset.link = String(index);
+    if (targetOf(index)) anchor.classList.add('lxv-has-target');
     anchor.setAttribute('aria-label', link.text || link.url);
     placeLink(anchor, link.rect);
     anchor.style.zIndex = String(linkStack[index]);
@@ -302,7 +389,10 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     const anchor = linkAt(event);
     if (!anchor) return;
     event.preventDefault();
-    open(links[Number(anchor.dataset.link)].url);
+    const index = Number(anchor.dataset.link);
+    const target = targetOf(index);
+    if (target) { hidePopup(); target.open(); }
+    else open(links[index].url);
   });
   linkLayer.addEventListener('auxclick', event => {
     const anchor = linkAt(event);
@@ -315,7 +405,7 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     if (anchor) showPopup(anchor, Number(anchor.dataset.link));
   });
   linkLayer.addEventListener('pointerout', event => {
-    const next = event.relatedTarget instanceof Element ? event.relatedTarget.closest('a[data-link]') : null;
+    const next = isElement(event.relatedTarget) ? event.relatedTarget.closest('a[data-link]') : null;
     if (!next) scheduleHide();
   });
   // The popup stays while the pointer moves onto it, so its button can be clicked.
@@ -345,6 +435,20 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
       title.textContent = link.text;
       popup.append(title);
     }
+    const target = targetOf(index);
+    if (target) {
+      const targetRow = element('div', 'lxv-url-row lxv-target-row');
+      const go = element('button', 'lxv-target');
+      go.type = 'button';
+      go.textContent = target.label;
+      go.addEventListener('click', () => { hidePopup(); target.open(); });
+      const browser = element('button');
+      browser.type = 'button';
+      browser.textContent = target.browserLabel;
+      browser.addEventListener('click', () => { hidePopup(); open(link.url); });
+      targetRow.append(go, browser);
+      popup.append(targetRow);
+    }
     const row = element('div', 'lxv-url-row');
     const copy = element('button');
     copy.type = 'button';
@@ -355,11 +459,10 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     const feedback = element('em');
     feedback.setAttribute('role', 'status');
     feedback.hidden = true;
-    copy.addEventListener('click', async () => {
-      const ok = await copyText(link.url);
+    copy.addEventListener('click', () => void copyText(link.url).then(ok => {
       feedback.textContent = ok ? text.copied : text.copyFailed;
       feedback.hidden = false;
-    });
+    }));
     popup.append(row, feedback);
     popup.classList.add('lxv-visible');
     // Placed inside the viewer, not the window: a host pane may sit anywhere on screen.
@@ -394,7 +497,6 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     span.style.top = `${line.rect.y}px`;
     span.style.font = layout.font;
     span.style.fontSize = `${layout.fontSize}px`;
-    span.style.lineHeight = '1';
     span.style.transformOrigin = rtl ? '100% 0' : '0 0';
     span.style.transform = `scale(${layout.scaleX}, ${layout.scaleY})`;
     return span;
@@ -493,7 +595,7 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     }
     if (offset === 0) return { line: 0, offset: 0 };
     const child = target.childNodes[offset];
-    const next = child instanceof Element ? lineOf(child) : undefined;
+    const next = isElement(child) ? lineOf(child) : undefined;
     return next === undefined ? lastPoint() : { line: next, offset: 0 };
   }
 
@@ -513,7 +615,65 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     selection?.addRange(range);
   }
   textLayer.addEventListener('pointerdown', event => { if (event.button === 0) textContent.classList.add('lxv-selecting'); });
-  listen('pointerup', () => textContent.classList.remove('lxv-selecting'));
+  listen('pointerup', () => {
+    textContent.classList.remove('lxv-selecting');
+    // After the browser has settled the selection.
+    win.setTimeout(showSelectionAction, 0);
+  });
+
+  /** The selected page text and the box of its lines. */
+  function selectedText(): CaptureViewerSelection | undefined {
+    if (!textMode || !lines.length) return undefined;
+    const range = textRange();
+    if (!range) return undefined;
+    const [start, end] = rangePoints(range);
+    const value = joinPageText(lines, start, end).trim();
+    if (!value) return undefined;
+    // The selection's own boxes, in page pixels; whole lines if none are drawn.
+    const bounds = stage.getBoundingClientRect();
+    const drawn = Array.from(range.getClientRects()).filter(box => box.width > 0 && box.height > 0)
+      .map(box => ({ x: (box.left - bounds.left) / scale, y: (box.top - bounds.top) / scale, width: box.width / scale, height: box.height / scale }));
+    const rects = drawn.length ? drawn : lines.slice(start.line, end.line + 1).map(line => line.rect);
+    const x = Math.min(...rects.map(rect => rect.x));
+    const y = Math.min(...rects.map(rect => rect.y));
+    const right = Math.max(...rects.map(rect => rect.x + rect.width));
+    const bottom = Math.max(...rects.map(rect => rect.y + rect.height));
+    return { text: value, rect: { x, y, width: right - x, height: bottom - y } };
+  }
+
+  // The host's button for selected text, just below the end of the selection.
+  const selectionButton = host.selectionAction ? element('button', 'lxv-selection-action') : undefined;
+  if (selectionButton && host.selectionAction) {
+    const action = host.selectionAction;
+    selectionButton.type = 'button';
+    selectionButton.textContent = action.label;
+    selectionButton.hidden = true;
+    root.append(selectionButton);
+    // Keep the selection: a press on the button would otherwise clear it before the click.
+    selectionButton.addEventListener('pointerdown', event => event.preventDefault());
+    selectionButton.addEventListener('click', () => {
+      const selection = selectedText();
+      hideSelectionAction();
+      if (!selection) return;
+      win.getSelection()?.removeAllRanges();
+      action.run(selection);
+    });
+    listen('selectionchange', () => { if (!textRange()) hideSelectionAction(); });
+  }
+  function showSelectionAction() {
+    if (!selectionButton) return;
+    const range = textRange();
+    if (!range || !selectedText()) { hideSelectionAction(); return; }
+    const boxes = Array.from(range.getClientRects()).filter(box => box.width > 0 && box.height > 0);
+    const last = boxes[boxes.length - 1] ?? range.getBoundingClientRect();
+    const frame = root.getBoundingClientRect();
+    selectionButton.hidden = false;
+    const left = Math.max(8, Math.min(frame.width - selectionButton.offsetWidth - 8, last.right - frame.left - selectionButton.offsetWidth));
+    const top = Math.max(8, Math.min(frame.height - selectionButton.offsetHeight - 8, last.bottom - frame.top + 6));
+    selectionButton.style.left = `${left}px`;
+    selectionButton.style.top = `${top}px`;
+  }
+  function hideSelectionAction() { if (selectionButton) selectionButton.hidden = true; }
 
   // ---------- find ----------
   function findMatches(value: string, scroll: boolean) {
@@ -556,6 +716,64 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     if (x < scroller.scrollLeft || x + width > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x - scroller.clientWidth / 3;
   }
 
+  // ---------- a marked box (a quoted passage, an embedded part) ----------
+  let regionMark: HTMLElement | undefined;
+  function showRegion(rect: CaptureFileRect) {
+    regionMark?.remove();
+    const mark = element('div', 'lxv-region-mark');
+    placePercent(mark, rect);
+    stage.insertBefore(mark, linkLayer);
+    regionMark = mark;
+    hidePopup();
+    // A third of the way down, or at the top with a margin when it is taller than that.
+    const y = stage.offsetTop + rect.y * scale;
+    const room = scroller.clientHeight - rect.height * scale;
+    scroller.scrollTop = y - (room > scroller.clientHeight / 3 ? scroller.clientHeight / 3 : Math.max(16, room / 2));
+    const x = stage.offsetLeft + rect.x * scale;
+    if (x < scroller.scrollLeft || x + rect.width * scale > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x - 16;
+  }
+  scroller.addEventListener('pointerdown', () => { regionMark?.remove(); regionMark = undefined; });
+
+  // ---------- the host's marks (parts quoted or embedded in notes) ----------
+  // Above the text, so their buttons can be clicked while selecting text; the boxes themselves
+  // let clicks through to the links and text under them.
+  const markLayer = element('div', 'lxv-marks');
+  stage.append(markLayer);
+  function setMarks(marks: readonly CaptureViewerMark[]) {
+    markLayer.replaceChildren();
+    for (const mark of marks) {
+      const box = element('div', 'lxv-host-mark');
+      placePercent(box, mark.rect);
+      const button = element('button', 'lxv-host-mark-button');
+      button.type = 'button';
+      button.title = mark.label;
+      button.setAttribute('aria-label', mark.label);
+      button.append(quoteIcon());
+      button.addEventListener('pointerdown', event => event.stopPropagation());
+      button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); hidePopup(); mark.open(event); });
+      box.append(button);
+      markLayer.append(box);
+    }
+  }
+  /** Lucide's "quote", drawn without markup strings. */
+  function quoteIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(ns, 'svg');
+    for (const [name, value] of [['viewBox', '0 0 24 24'], ['width', '12'], ['height', '12'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2.5'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]) svg.setAttribute(name, value);
+    for (const d of ['M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z', 'M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z']) {
+      const path = doc.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    return svg;
+  }
+  function placePercent(node: HTMLElement, rect: CaptureFileRect) {
+    node.style.left = `${(rect.x / space.width) * 100}%`;
+    node.style.top = `${(rect.y / space.height) * 100}%`;
+    node.style.width = `${(rect.width / space.width) * 100}%`;
+    node.style.height = `${(rect.height / space.height) * 100}%`;
+  }
+
   function clearFind() {
     win.clearTimeout(findTimer);
     findInput.value = '';
@@ -594,10 +812,11 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
       const margin = Math.min(screen, 1500);
       updateLinks(top - margin, top + screen + margin);
       updateLines(top - margin, top + screen + margin);
+      updateTiles(top - margin, top + screen + margin);
     });
   }
   cleanups.push(() => { if (frame) win.cancelAnimationFrame(frame); });
-  scroller.addEventListener('scroll', () => { hidePopup(); update(); }, { passive: true });
+  scroller.addEventListener('scroll', () => { hidePopup(); hideSelectionAction(); update(); }, { passive: true });
   const resize = new ResizeObserver(() => layout());
   resize.observe(scroller);
   cleanups.push(() => resize.disconnect());
@@ -636,23 +855,158 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     findMatches(offered[0].words, true);
   }
 
-  return () => {
+  // ---------- drawing a box ----------
+  let cancelRegion: (() => void) | undefined;
+  cleanups.push(() => cancelRegion?.());
+  function selectRegion(hint: string): Promise<CaptureFileRect | undefined> {
+    cancelRegion?.();
+    hidePopup();
+    return new Promise(resolve => {
+      const layer = element('div', 'lxv-region-layer');
+      const box = element('div', 'lxv-region-box');
+      box.hidden = true;
+      layer.append(box);
+      stage.append(layer);
+      const tip = element('div', 'lxv-region-hint');
+      tip.textContent = hint;
+      root.append(tip);
+      let start: { x: number; y: number } | undefined;
+      const point = (event: PointerEvent) => {
+        const bounds = stage.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(space.width, (event.clientX - bounds.left) / scale)),
+          y: Math.max(0, Math.min(space.height, (event.clientY - bounds.top) / scale)),
+        };
+      };
+      const boxFrom = (a: { x: number; y: number }, b: { x: number; y: number }): CaptureFileRect =>
+        ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
+      // In percentages of the capture, so the box stays put if the view is zoomed meanwhile.
+      const draw = (rect: CaptureFileRect) => {
+        box.hidden = false;
+        placePercent(box, rect);
+      };
+      const finish = (rect?: CaptureFileRect) => {
+        cancelRegion = undefined;
+        layer.remove();
+        tip.remove();
+        win.removeEventListener('keydown', onEscape, true);
+        resolve(rect && {
+          x: Math.round(rect.x), y: Math.round(rect.y),
+          width: Math.round(rect.x + rect.width) - Math.round(rect.x), height: Math.round(rect.y + rect.height) - Math.round(rect.y),
+        });
+      };
+      const onEscape = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        finish();
+      };
+      win.addEventListener('keydown', onEscape, true);
+      cancelRegion = () => finish();
+      layer.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        layer.setPointerCapture(event.pointerId);
+        start = point(event);
+        draw(boxFrom(start, start));
+      });
+      layer.addEventListener('pointermove', event => { if (start) draw(boxFrom(start, point(event))); });
+      layer.addEventListener('pointerup', event => {
+        if (!start) return;
+        const rect = boxFrom(start, point(event));
+        start = undefined;
+        // A click or a tiny drag is taken as a slip: draw again.
+        if (rect.width * scale < 8 || rect.height * scale < 8) { box.hidden = true; return; }
+        finish(rect);
+      });
+    });
+  }
+
+  // ---------- a large picture in pieces ----------
+  const tileLayer = element('div', 'lxv-tiles');
+  let closed = false;
+  cleanups.push(() => { closed = true; });
+  function updateTiles(from: number, to: number) {
+    if (!tiles) return;
+    const rows = manifest.image.height;
+    const toPage = space.height / rows;
+    for (const tile of tiles) {
+      const near = (tile.top + tile.height) * toPage >= from && tile.top * toPage <= to;
+      if (near && !tile.element) {
+        const piece = element('img', 'lxv-tile');
+        piece.alt = '';
+        piece.draggable = false;
+        piece.style.top = `${(tile.top / rows) * 100}%`;
+        // A pixel more, so no seam shows between pieces.
+        piece.style.height = `calc(${(tile.height / rows) * 100}% + 1px)`;
+        piece.src = tile.url;
+        tileLayer.append(piece);
+        tile.element = piece;
+      } else if (!near && tile.element) {
+        tile.element.remove();
+        tile.element = undefined;
+      }
+    }
+  }
+  async function cutIntoTiles() {
+    const made: Array<{ top: number; height: number; url: string }> = [];
+    const drop = () => made.forEach(tile => URL.revokeObjectURL(tile.url));
+    const canvas = doc.createElement('canvas');
+    // Until the pieces are made the picture cannot be zoomed in: say so, with how far along.
+    const hint = element('div', 'lxv-region-hint lxv-tiling-hint');
+    const progress = (rows: number) => { hint.textContent = text.preparingZoom.replace('{percent}', String(Math.round((rows / manifest.image.height) * 100))); };
+    progress(0);
+    root.append(hint);
+    try {
+      const done = await pngStrips(new Uint8Array(await imageBlob.arrayBuffer()), TILE_ROWS, async strip => {
+        if (closed) throw new Error('closed');
+        progress(strip.top + strip.height);
+        canvas.width = strip.width;
+        canvas.height = strip.height;
+        canvas.getContext('2d')?.putImageData(new ImageData(strip.pixels, strip.width, strip.height), 0, 0);
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('canvas');
+        made.push({ top: strip.top, height: strip.height, url: URL.createObjectURL(blob) });
+      });
+      if (!done || closed) { drop(); return; }
+    } catch (error) {
+      if (!closed) console.error(error);
+      drop();
+      return;
+    } finally {
+      canvas.width = canvas.height = 0;
+      hint.remove();
+    }
+    tiles = made;
+    cleanups.push(drop);
+    image.replaceWith(tileLayer);
+    image.removeAttribute('src');
+    layout();
+  }
+  if (tiling) void cutIntoTiles();
+
+  const unmount = () => {
     cleanups.forEach(cleanup => cleanup());
     root.replaceChildren();
   };
+  return Object.assign(unmount, {
+    selectRegion,
+    find(value: string, index = 0) {
+      if (!searchLines.length) return;
+      win.clearTimeout(findTimer);
+      findInput.value = value;
+      findMatches(value, false);
+      if (matches.length) currentMatch = Math.max(0, Math.min(matches.length - 1, index));
+      showMatch(true);
+    },
+    selectedText,
+    showRegion,
+    setMarks,
+  });
 }
 
-/** The Clipboard API, then the copy command, which a click allows where the API is refused. */
-export async function copyWithBrowser(doc: Document, value: string): Promise<boolean> {
-  try { await (doc.defaultView ?? window).navigator.clipboard.writeText(value); return true; }
-  catch { /* Refused: fall back to the copy command. */ }
-  const field = doc.createElement('textarea');
-  field.value = value;
-  field.setAttribute('readonly', '');
-  field.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
-  doc.body.append(field);
-  field.select();
-  try { return doc.execCommand('copy'); }
-  catch { return false; }
-  finally { field.remove(); }
+/** Whether the node is an element, also one of another window (a popout), whose `Element`
+ * differs from this window's. */
+function isElement(node: EventTarget | Node | null | undefined): node is Element {
+  return !!node && (node as Partial<Node>).nodeType === 1;
 }

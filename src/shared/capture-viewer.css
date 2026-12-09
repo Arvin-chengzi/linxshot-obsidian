@@ -11,9 +11,12 @@
 }
 
 /* A grid with padding keeps a 16px edge on every side, also when the zoomed page is wider than the view. */
-.lxv-scroller { position: absolute; inset: 0; overflow: auto; display: grid; padding: 16px; box-sizing: border-box; }
+.lxv-scroller { position: absolute; inset: 0; overflow: auto; display: grid; padding: 16px; box-sizing: border-box; touch-action: pan-x pan-y; }
 .lxv-stage { position: relative; margin: 0 auto; isolation: isolate; }
 .lxv-capture { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; display: block; user-select: none; }
+/* A large picture drawn as pieces, only those near the screen (phones). */
+.lxv-tiles { position: absolute; inset: 0; overflow: hidden; user-select: none; }
+.lxv-tile { position: absolute; left: 0; width: 100%; max-width: none; margin: 0; display: block; }
 
 /* ---------- links ---------- */
 .lxv-links { position: absolute; inset: 0; z-index: 1; }
@@ -41,6 +44,8 @@
 .lxv-text-content > span {
   position: absolute; color: transparent; white-space: pre; letter-spacing: normal; word-spacing: normal;
   text-transform: none; text-indent: 0; cursor: text; user-select: text; z-index: 1;
+  /* Wins over the line height that the inline font shorthand sets. */
+  line-height: 1 !important;
 }
 .lxv-text-content > span.lxv-vertical { writing-mode: vertical-rl; text-orientation: mixed; }
 .lxv-text-content > span::selection { background: #2563eb4d; color: transparent; }
@@ -117,3 +122,41 @@
 .lxv-popup em[hidden] { display: none; }
 
 .lxv-message { position: absolute; inset: 0; display: grid; place-items: center; padding: 32px; color: var(--lxv-muted); text-align: center; }
+
+/* Drawing a box to embed (the host asks for it): the rest of the capture is dimmed. */
+.lxv-region-layer { position: absolute; inset: 0; z-index: 5; cursor: crosshair; touch-action: none; }
+.lxv-region-box { position: absolute; box-sizing: border-box; border: 2px solid var(--lxv-accent); box-shadow: 0 0 0 100000px #00000059; pointer-events: none; }
+.lxv-region-box[hidden] { display: none; }
+.lxv-region-hint {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 15; max-width: calc(100% - 32px); padding: 6px 12px;
+  border: 1px solid var(--lxv-border); border-radius: 8px; background: var(--lxv-surface); color: var(--lxv-text); box-shadow: 0 4px 16px #0000003d; pointer-events: none;
+}
+.lxv-finding .lxv-region-hint { top: 57px; }
+/* Just above the zoom buttons, which it is about. */
+.lxv .lxv-tiling-hint { top: auto; bottom: 64px; }
+
+/* The host's button next to selected page text (Obsidian's "Quote"). */
+.lxv .lxv-selection-action {
+  position: absolute; z-index: 20; height: auto; padding: 4px 10px; border: 1px solid var(--lxv-border); border-radius: 6px;
+  background: var(--lxv-surface); color: var(--lxv-text); box-shadow: 0 4px 16px #0000003d; cursor: pointer;
+}
+.lxv .lxv-selection-action:hover { border-color: var(--lxv-accent); }
+.lxv .lxv-selection-action[hidden] { display: none; }
+
+/* A marked box: a quoted passage or an embedded part the viewer was opened at. */
+.lxv-region-mark { position: absolute; border-radius: 3px; background: #facc1547; box-shadow: 0 0 0 3px #eab308d9; pointer-events: none; }
+
+/* A link with a place in the host (another capture of the page): marked with a dashed line. */
+.lxv-show-links .lxv-hotspot.lxv-has-target { outline: 2px dashed var(--lxv-accent); outline-offset: -1px; }
+.lxv-target-row { flex-wrap: wrap; }
+.lxv .lxv-popup button.lxv-target { border-color: var(--lxv-accent); color: var(--lxv-accent); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The host's marks: parts of the capture quoted or embedded in notes. */
+.lxv-marks { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.lxv-host-mark { position: absolute; box-sizing: border-box; border-left: 3px solid color-mix(in srgb, var(--lxv-accent) 70%, transparent); background: color-mix(in srgb, var(--lxv-accent) 7%, transparent); }
+.lxv .lxv-host-mark-button {
+  position: absolute; top: 0; left: 0; display: flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border: none; border-radius: 0 0 4px 0; box-shadow: none;
+  background: var(--lxv-accent); color: #fff; cursor: pointer; pointer-events: auto; opacity: 0.85;
+}
+.lxv .lxv-host-mark-button:hover { opacity: 1; }

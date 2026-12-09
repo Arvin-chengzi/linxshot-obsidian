@@ -73,7 +73,7 @@ export type CreateServer = (handler: (req: Request, res: Response) => void) => B
 
 /** A file name every file system accepts; the capture keeps its own name inside the file. */
 export function safeFileName(name: string): string {
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- control characters are not allowed in file names
   const cleaned = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().replace(/^\.+|[. ]+$/g, '').slice(0, 100).trim();
   return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(cleaned) || !cleaned ? 'Linxshot' : cleaned;
 }

@@ -133,7 +133,7 @@ function validateImage<T extends string>(value: unknown, paths: Record<T, string
 function validateLink(value: unknown, space: CaptureFileManifest['space']): CaptureFileLink {
   if (!isObject(value) || !isCaptureFileUrl(value.url) || !isString(value.text, 0, CAPTURE_FILE_LIMITS.linkTextChars) ||
     !isRectInSpace(value.rect, space) || (value.color !== undefined && !isColor(value.color))) return invalid('link');
-  return { url: value.url, text: value.text, rect: rect(value.rect), ...(value.color !== undefined ? { color: value.color as string } : {}) };
+  return { url: value.url, text: value.text, rect: rect(value.rect), ...(value.color !== undefined ? { color: value.color } : {}) };
 }
 
 /** Throws CaptureFileError; unknown fields are dropped. */
@@ -168,7 +168,7 @@ export function validateCaptureManifest(value: unknown): CaptureFileManifest {
   }
   return {
     format: CAPTURE_FILE_FORMAT, version: CAPTURE_FILE_VERSION, id: value.id, name: value.name, pageTitle: value.pageTitle,
-    sourceUrl: value.sourceUrl as string, createdAt: value.createdAt, exportedAt: value.exportedAt,
+    sourceUrl: value.sourceUrl, createdAt: value.createdAt, exportedAt: value.exportedAt,
     generator: { name: generator.name, version: generator.version }, space: box, image, thumbnail, links,
     ...(text ? { text } : {}),
   };
@@ -181,8 +181,8 @@ function validateLine(value: unknown, space: CaptureFileManifest['space']): Capt
     (vertical !== undefined && typeof vertical !== 'boolean') || (spaces !== undefined && !isCount(spaces, 3))) return invalid('line');
   return {
     text: value.text, rect: rect(value.rect),
-    ...(font !== undefined ? { font: font as string } : {}), ...(rtl !== undefined ? { rtl: rtl as boolean } : {}),
-    ...(vertical !== undefined ? { vertical: vertical as boolean } : {}), ...(spaces !== undefined ? { spaces: spaces as number } : {}),
+    ...(font !== undefined ? { font } : {}), ...(rtl !== undefined ? { rtl } : {}),
+    ...(vertical !== undefined ? { vertical } : {}), ...(spaces !== undefined ? { spaces } : {}),
   };
 }
 
@@ -273,12 +273,14 @@ export async function packCaptureFile(parts: CaptureFileParts): Promise<Blob> {
 
   const output: Blob[] = [];
   let chunks: Uint8Array<ArrayBuffer>[] = [], failure: Error | null = null;
-  const zip = new Zip((error, chunk) => { if (error) failure = error; else chunks.push(chunk as Uint8Array<ArrayBuffer>); });
+  const zip = new Zip((error, chunk) => { if (error) failure = error; else chunks.push(chunk); });
+  // A function, so the compiler does not take failure, set in the callback, to be still null.
+  const check = () => { if (failure) throw failure; };
   const write = (path: string, bytes: Uint8Array) => {
     const entry = new ZipPassThrough(path);
     zip.add(entry);
     entry.push(bytes, true);
-    if (failure) throw failure;
+    check();
     output.push(new Blob(chunks));
     chunks = [];
   };
@@ -287,7 +289,7 @@ export async function packCaptureFile(parts: CaptureFileParts): Promise<Blob> {
   write(manifest.thumbnail.path, new Uint8Array(await parts.thumbnail.arrayBuffer()));
   if (textBytes) write('text.json', textBytes);
   zip.end();
-  if (failure) throw failure;
+  check();
   const blob = new Blob([...output, new Blob(chunks)], { type: CAPTURE_FILE_MIME });
   if (blob.size > CAPTURE_FILE_LIMITS.fileBytes) throw new CaptureFileError('TOO_LARGE', 'file');
   return blob;
