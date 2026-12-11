@@ -10,8 +10,10 @@
   --lxv-bg: #f3f4f6; --lxv-surface: #ffffff; --lxv-border: #d9dce1; --lxv-text: #1f2328; --lxv-muted: #5f6672; --lxv-accent: #2563eb;
 }
 
-/* A grid with padding keeps a 16px edge on every side, also when the zoomed page is wider than the view. */
-.lxv-scroller { position: absolute; inset: 0; overflow: auto; display: grid; padding: 16px; box-sizing: border-box; touch-action: pan-x pan-y; }
+/* A grid with padding keeps a 16px edge on every side, also when the zoomed page is wider than the view.
+ * The scrollbar's room is always kept: the page is fit to the width inside it, so a scrollbar that
+ * came and went would change that width, and a page about as tall as the view would keep resizing. */
+.lxv-scroller { position: absolute; inset: 0; overflow: auto; scrollbar-gutter: stable; display: grid; padding: 16px; box-sizing: border-box; touch-action: pan-x pan-y; }
 .lxv-stage { position: relative; margin: 0 auto; isolation: isolate; }
 .lxv-capture { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; display: block; user-select: none; }
 /* A large picture drawn as pieces, only those near the screen (phones). */
