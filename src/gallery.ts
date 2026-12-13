@@ -11,7 +11,7 @@ export const GALLERY_VIEW = 'linxshot-gallery';
 
 export interface GalleryStrings {
   galleryTagAll: string; galleryNotesAll: string; galleryNotesWith: string; galleryNotesWithout: string;
-  gallerySelected: string; galleryCreateNotes: string; galleryMove: string; galleryInsert: string; gallerySelectAll: string; galleryClear: string; gallerySelectHint: string;
+  gallerySelected: string; galleryCreateNotes: string; galleryMove: string; galleryInsert: string; galleryDelete: string; gallerySelectAll: string; galleryClear: string; gallerySelectHint: string;
   galleryTitle: string; galleryFilter: string; galleryAllFolders: string; galleryRoot: string;
   gallerySortNewest: string; gallerySortOldest: string; gallerySortName: string;
   galleryEmpty: string; galleryNoMatch: string; galleryCount: string; gallerySize: string; galleryUnreadable: string;
@@ -31,6 +31,8 @@ export interface GalleryHost {
   createNotes(files: TFile[]): void;
   moveTo(files: TFile[]): void;
   insertEmbeds(files: TFile[]): void;
+  /** Asks first, and whether their companion notes go too. */
+  deleteCaptures(files: TFile[]): void;
   cardWidth: number;
   saveCardWidth(width: number): void;
 }
@@ -115,6 +117,7 @@ export class GalleryView extends ItemView implements HoverParent {
   private tagSelect!: HTMLSelectElement;
   private grid!: HTMLElement;
   private count!: HTMLElement;
+  private size!: HTMLInputElement;
   private folderSelect!: HTMLSelectElement;
   private observer?: IntersectionObserver;
   private queue: Array<() => Promise<void>> = [];
@@ -167,7 +170,7 @@ export class GalleryView extends ItemView implements HoverParent {
     }
     sort.value = this.sort;
     sort.addEventListener('change', () => { this.sort = sort.value as Sort; this.render(); });
-    const size = bar.createEl('input', { cls: 'slider linxshot-gallery-size', attr: { type: 'range', min: CARD_WIDTH.min, max: CARD_WIDTH.max, step: 10, 'aria-label': text.gallerySize } });
+    const size = this.size = bar.createEl('input', { cls: 'slider linxshot-gallery-size', attr: { type: 'range', min: CARD_WIDTH.min, max: CARD_WIDTH.max, step: 10, 'aria-label': text.gallerySize } });
     size.value = String(this.host.cardWidth);
     size.addEventListener('input', () => this.setCardWidth(Number(size.value)));
     size.addEventListener('change', () => this.host.saveCardWidth(Number(size.value)));
@@ -176,13 +179,14 @@ export class GalleryView extends ItemView implements HoverParent {
     // What to do with the selected captures; shown while any are selected.
     this.selectionBar = this.contentEl.createDiv({ cls: 'linxshot-gallery-selection' });
     this.selectionCount = this.selectionBar.createSpan({ cls: 'linxshot-gallery-selection-count' });
-    const action = (label: string, run: (files: TFile[]) => void) => {
-      const button = this.selectionBar.createEl('button', { text: label });
+    const action = (label: string, run: (files: TFile[]) => void, cls?: string) => {
+      const button = this.selectionBar.createEl('button', { cls, text: label });
       button.addEventListener('click', () => run(this.selectedFiles()));
     };
     action(text.galleryCreateNotes, files => this.host.createNotes(files));
     action(text.galleryMove, files => this.host.moveTo(files));
     action(text.galleryInsert, files => this.host.insertEmbeds(files));
+    action(text.galleryDelete, files => this.host.deleteCaptures(files), 'mod-warning');
     const all = this.selectionBar.createEl('button', { cls: 'linxshot-gallery-selection-plain', text: text.gallerySelectAll });
     all.addEventListener('click', () => this.select(this.shown.map(file => file.path)));
     const clear = this.selectionBar.createEl('button', { cls: 'linxshot-gallery-selection-plain', text: text.galleryClear });
@@ -225,6 +229,9 @@ export class GalleryView extends ItemView implements HoverParent {
 
   private setCardWidth(width: number) {
     this.grid.style.setProperty('--linxshot-card-width', `${width}px`);
+    // Obsidian's sliders fill up to the thumb by this ratio; its SliderComponent sets it, a
+    // plain range input has to.
+    this.size.setCssProps({ '--slider-fill-ratio': String((width - CARD_WIDTH.min) / (CARD_WIDTH.max - CARD_WIDTH.min)) });
   }
 
   private syncControls() {
@@ -389,6 +396,8 @@ export class GalleryView extends ItemView implements HoverParent {
         menu.addItem(item => item.setIcon('files').setTitle(text.galleryCreateNotes).onClick(() => this.host.createNotes(files)));
         menu.addItem(item => item.setIcon('folder-input').setTitle(text.galleryMove).onClick(() => this.host.moveTo(files)));
         menu.addItem(item => item.setIcon('image-plus').setTitle(text.galleryInsert).onClick(() => this.host.insertEmbeds(files)));
+        menu.addSeparator();
+        menu.addItem(item => item.setIcon('trash-2').setTitle(text.galleryDelete).setWarning(true).onClick(() => this.host.deleteCaptures(files)));
       } else this.app.workspace.trigger('file-menu', menu, file, 'linxshot-gallery', this.leaf);
       menu.showAtMouseEvent(event);
     });

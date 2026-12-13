@@ -3,7 +3,7 @@ import { CaptureFileError, readCaptureFile, type CaptureFile } from './shared/ca
 import { mountCaptureViewer, showCaptureViewerMessage, type CaptureViewerHandle, type CaptureViewerSelection } from './shared/capture-viewer';
 import { stringsFor, type CaptureViewerStrings } from './shared/capture-viewer-strings';
 import { startBridge, type BridgeServer, type CreateServer } from './shared/plugin-bridge';
-import { capturesNeedingNotes, companionNotePath } from './bulk-notes';
+import { capturesNeedingNotes, capturesToDelete, companionNotePath } from './bulk-notes';
 import { CaptureIndex } from './capture-index';
 import { linkList } from './link-list';
 import { LINKS_IN_BOX_ICON, LINKS_IN_BOX_ICON_SVG, LINXSHOT_ICON, LINXSHOT_ICON_SVG } from './linxshot-icon';
@@ -72,6 +72,7 @@ export default class LinxshotPlugin extends Plugin {
       createNotes: files => void this.createNotes(files),
       moveTo: files => new FolderPicker(this.app, this.pluginStrings.galleryMovePlaceholder, folder => void this.moveCaptures(files, folder)).open(),
       insertEmbeds: files => void this.insertEmbeds(files),
+      deleteCaptures: files => void this.deleteCaptures(files),
       get cardWidth() { return settings().cardWidth; },
       saveCardWidth: width => { this.settings.cardWidth = width; void this.saveData(this.settings); },
     }, this.thumbs));
@@ -610,6 +611,32 @@ export default class LinxshotPlugin extends Plugin {
     new Notice(`${text.notesDone.replace('{created}', String(created))}${failed ? ` ${text.notesFailed.replace('{failed}', String(failed))}` : ''}`, failed ? 0 : undefined);
   }
 
+  /** Deletes the captures after asking, with their companion notes if the user ticks that.
+   * Files go where Obsidian's settings send deleted files (the system trash or .trash). */
+  async deleteCaptures(files: readonly TFile[]) {
+    const text = this.pluginStrings;
+    const vault = this.app.vault;
+    const { captures, notes } = capturesToDelete(files.map(file => file.path), path => vault.getFileByPath(normalizePath(path)) !== null);
+    if (!captures.length) return;
+    const answer = await confirmDelete(this.app, text, captures.length, notes.length);
+    if (!answer) return;
+    const paths = [...(answer.notes ? notes : []), ...captures];
+    let deleted = 0;
+    let failed = 0;
+    for (const path of paths) {
+      const file = vault.getFileByPath(normalizePath(path));
+      if (!file) continue;
+      try {
+        await this.app.fileManager.trashFile(file);
+        deleted++;
+      } catch (error) {
+        console.error(path, error);
+        failed++;
+      }
+    }
+    new Notice(`${text.deleted.replace('{count}', String(deleted))}${failed ? ` ${text.deleteFailed.replace('{failed}', String(failed))}` : ''}`, failed ? 0 : undefined);
+  }
+
   private async writeCompanionNote(file: TFile, capture?: CaptureFile): Promise<TFile> {
     const path = normalizePath(companionNotePath(file.path));
     const existing = this.app.vault.getFileByPath(path);
@@ -1100,6 +1127,28 @@ function confirm(app: App, title: string, message: string, yes: string, no: stri
     new Setting(modal.contentEl)
       .addButton(button => button.setButtonText(no).onClick(() => modal.close()))
       .addButton(button => button.setButtonText(yes).setCta().onClick(() => { answer = true; modal.close(); }));
+    modal.onClose = () => resolve(answer);
+    modal.open();
+  });
+}
+
+/** Asks before deleting captures, with a choice to delete their companion notes too (off at
+ * first: a note holds what the user wrote). Undefined when the user cancels. */
+function confirmDelete(app: App, text: PluginStrings, count: number, notes: number): Promise<{ notes: boolean } | undefined> {
+  return new Promise(resolve => {
+    let answer: { notes: boolean } | undefined;
+    let withNotes = false;
+    const modal = new Modal(app);
+    modal.titleEl.setText(text.deleteTitle);
+    modal.contentEl.createEl('p', { text: text.deleteBody.replace('{count}', String(count)) });
+    if (notes) {
+      new Setting(modal.contentEl).setName(text.deleteNotes).setDesc(text.deleteNotesDescription.replace('{count}', String(notes)))
+        .addToggle(toggle => toggle.setValue(false).onChange(value => { withNotes = value; }));
+    }
+    // mod-warning is what setWarning() adds: it is deprecated, and setDestructive() needs Obsidian 1.13.
+    new Setting(modal.contentEl)
+      .addButton(button => button.setButtonText(text.cancel).onClick(() => modal.close()))
+      .addButton(button => { button.buttonEl.addClass('mod-warning'); button.setButtonText(text.deleteButton).onClick(() => { answer = { notes: withNotes }; modal.close(); }); });
     modal.onClose = () => resolve(answer);
     modal.open();
   });

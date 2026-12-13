@@ -2,6 +2,7 @@ import './capture-viewer.css';
 import { isCaptureFileUrl, type CaptureFile, type CaptureFileLine, type CaptureFileLink, type CaptureFileRect } from './capture-file-format';
 import { countEachMatch, highlightMatches } from './capture-text';
 import type { CaptureViewerStrings } from './capture-viewer-strings';
+import { addressPieces, linkAddress } from './link-address';
 import { joinPageText, textSpanLayout, withLineHeight, type TextPoint } from './page-text';
 import { isLargePng, pngStrips } from './png-strips';
 import { fontHeights, textMeasurer } from './measure-text';
@@ -351,7 +352,11 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     anchor.href = link.url;
     anchor.dataset.link = String(index);
     if (targetOf(index)) anchor.classList.add('lxv-has-target');
-    anchor.setAttribute('aria-label', link.text || link.url);
+    // Name the link with hidden text, not aria-label: Obsidian shows a tooltip for
+    // every aria-label, and it would cover the link card.
+    const name = element('span', 'lxv-sr');
+    name.textContent = link.text || link.url;
+    anchor.append(name);
     placeLink(anchor, link.rect);
     anchor.style.zIndex = String(linkStack[index]);
     if (link.color) {
@@ -441,6 +446,12 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
       title.textContent = link.text;
       popup.append(title);
     }
+    const address = linkAddress(link.url);
+    if (address.host) {
+      const site = element('span', 'lxv-site');
+      site.textContent = address.host;
+      popup.append(site);
+    }
     const target = targetOf(index);
     if (target) {
       const targetRow = element('div', 'lxv-url-row lxv-target-row');
@@ -460,7 +471,14 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     copy.type = 'button';
     copy.textContent = text.copyLink;
     const url = element('span', 'lxv-url');
-    url.textContent = link.url;
+    // The full address on hover. title, not aria-label: Obsidian turns aria-label into its own tooltip.
+    url.title = address.full;
+    if (address.host) {
+      const host = element('b', 'lxv-url-host');
+      host.textContent = address.host;
+      url.append(host);
+    }
+    for (const piece of addressPieces(address.rest)) url.append(element('wbr'), piece);
     row.append(copy, url);
     const feedback = element('em');
     feedback.setAttribute('role', 'status');

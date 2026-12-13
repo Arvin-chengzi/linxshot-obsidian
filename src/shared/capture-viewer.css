@@ -25,6 +25,7 @@
 /* The same soft inner edge as the extension's viewer, drawn on the element itself: a
    ::before layer costs about ten times as much when thousands of links are on screen. */
 .lxv-hotspot { position: absolute; box-sizing: border-box; border-radius: 6px; cursor: pointer; outline: none; }
+.lxv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .lxv-show-links .lxv-hotspot { --lxv-shown: var(--lxv-c-normal, rgba(59, 130, 246, 0.2)); }
 .lxv-hotspot:hover, .lxv-hotspot:focus-visible { --lxv-shown: var(--lxv-c-active, rgba(59, 130, 246, 0.5)); }
 .lxv-show-links .lxv-hotspot, .lxv-hotspot:hover, .lxv-hotspot:focus-visible {
@@ -111,7 +112,9 @@
 .lxv-popup strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; }
 .lxv-url-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; min-width: 0; }
 .lxv-url-row:first-child { margin-top: 0; }
-.lxv-url { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--lxv-muted); word-break: break-all; font-size: 12px; line-height: 1.45; }
+.lxv-url { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--lxv-muted); overflow-wrap: anywhere; font-size: 12px; line-height: 1.45; }
+.lxv-url-host { color: var(--lxv-text); font-weight: 400; }
+.lxv-site { display: block; margin-top: 2px; color: var(--lxv-accent); font-size: 12px; }
 .lxv-popup button {
   flex: 0 0 auto; height: auto; padding: 3px 8px; border: 1px solid var(--lxv-border); border-radius: 6px; background: transparent; box-shadow: none;
   color: var(--lxv-text); font: inherit; font-size: 11px; cursor: pointer;
