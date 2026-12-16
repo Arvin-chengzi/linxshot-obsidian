@@ -149,8 +149,22 @@
 /* A marked box: a quoted passage or an embedded part the viewer was opened at. */
 .lxv-region-mark { position: absolute; border-radius: 3px; background: #facc1547; box-shadow: 0 0 0 3px #eab308d9; pointer-events: none; }
 
-/* A link with a place in the host (another capture of the page): marked with a dashed line. */
-.lxv-show-links .lxv-hotspot.lxv-has-target { outline: 2px dashed var(--lxv-accent); outline-offset: -1px; }
+/* A link with a place in the host: a dot on the top right corner of its last piece (a link
+   wrapped over lines has a piece on each), orange for another capture, green for a place on
+   the capture's own page. A ::after layer is fine here: few links have a place. */
+/* The colour is a variable: a rule that set it on ::after would lose to the longer selectors. */
+.lxv-hotspot.lxv-has-target { --lxv-dot: 255, 102, 0; }
+.lxv-hotspot.lxv-has-place { --lxv-dot: 0, 230, 118; }
+.lxv-show-links .lxv-hotspot:is(.lxv-has-target, .lxv-has-place):not(.lxv-wraps)::after,
+.lxv-hotspot:is(.lxv-has-target, .lxv-has-place):not(.lxv-wraps):is(:hover, :focus-visible)::after {
+  content: ''; position: absolute; top: -4px; right: -4px; width: 8px; height: 8px; border-radius: 50%;
+  background: rgba(var(--lxv-dot), 0.65); box-shadow: 0 0 0 1.5px #ffffffb3; pointer-events: none;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+/* Over the link: the dot is solid and glows in its colour. */
+.lxv-hotspot:is(.lxv-has-target, .lxv-has-place):not(.lxv-wraps):is(:hover, :focus-visible)::after {
+  background: rgb(var(--lxv-dot)); box-shadow: 0 0 0 1.5px #fff, 0 0 8px 3px rgba(var(--lxv-dot), 0.85);
+}
 .lxv-target-row { flex-wrap: wrap; }
 .lxv .lxv-popup button.lxv-target { border-color: var(--lxv-accent); color: var(--lxv-accent); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

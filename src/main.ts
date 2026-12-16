@@ -1,6 +1,7 @@
 import { addIcon, type Editor, FileView, FuzzySuggestModal, getAllTags, getLanguage, MarkdownView, Menu, Modal, normalizePath, parseLinktext, Notice, Platform, Plugin, PluginSettingTab, Setting, type SettingDefinitionItem, TFile, TFolder, type App, type TAbstractFile, type WorkspaceLeaf } from 'obsidian';
 import { CaptureFileError, readCaptureFile, type CaptureFile } from './shared/capture-file-format';
-import { mountCaptureViewer, showCaptureViewerMessage, type CaptureViewerHandle, type CaptureViewerSelection } from './shared/capture-viewer';
+import { mountCaptureViewer, showCaptureViewerMessage, type CaptureViewerHandle, type CaptureViewerLinkTarget, type CaptureViewerSelection } from './shared/capture-viewer';
+import { fragmentLabel, fragmentOf, headingRect } from './shared/linked-captures';
 import { stringsFor, type CaptureViewerStrings } from './shared/capture-viewer-strings';
 import { startBridge, type BridgeServer, type CreateServer } from './shared/plugin-bridge';
 import { capturesNeedingNotes, capturesToDelete, companionNotePath } from './bulk-notes';
@@ -946,6 +947,8 @@ class CaptureView extends FileView {
 
   /** Quotes the selected page text into the note last worked in. */
   quoteSelection() {
+    // Without page text there is no "Select text" button to turn on, so say why instead.
+    if (this.capture && !this.capture.text.lines.length) { new Notice(this.plugin.pluginStrings.noPageText); return; }
     const selection = this.viewer?.selectedText();
     if (!this.file || !this.capture || !selection) { new Notice(this.plugin.pluginStrings.noSelection); return; }
     void this.plugin.quote(this.file, this.capture, selection);
@@ -980,9 +983,46 @@ class CaptureView extends FileView {
     if (rect && this.file === file) await this.plugin.copyEmbed(file, rectSection(rect, capture.manifest.space));
   }
 
+  /** A link to a heading on the capture's own page: scrolls there, through Obsidian's own
+   * navigation, so its back button (and Alt+Left) returns to where the link was. */
+  private placeTarget(file: TFile, capture: CaptureFile, url: string): CaptureViewerLinkTarget | undefined {
+    const fragment = fragmentOf(url);
+    const rect = fragment ? headingRect(capture.text.lines, fragment, capture.manifest.links) : undefined;
+    if (!rect) return undefined;
+    return {
+      label: this.plugin.pluginStrings.jumpToSection.replace('{name}', fragmentLabel(fragment)),
+      browserLabel: this.plugin.pluginStrings.openInBrowser,
+      kind: 'place',
+      open: () => void this.leaf.openFile(file, { eState: { subpath: sectionSubpath(rectSection(rect, capture.manifest.space)) } }),
+    };
+  }
+
+  /** Where the capture is scrolled to, so going back in Obsidian's history returns there. */
+  getEphemeralState(): Record<string, unknown> {
+    const scroller = this.contentEl.querySelector<HTMLElement>('.lxv-scroller');
+    const state = super.getEphemeralState();
+    return scroller ? { ...state, linxshotScroll: { top: scroller.scrollTop, left: scroller.scrollLeft } } : state;
+  }
+
+  /** The page is laid out once its picture has loaded; try for a second. */
+  private restoreScroll(scroll: { top: number; left: number }, tries = 30) {
+    const scroller = this.contentEl.querySelector<HTMLElement>('.lxv-scroller');
+    if (!scroller) {
+      if (tries > 0) window.setTimeout(() => this.restoreScroll(scroll, tries - 1), 33);
+      return;
+    }
+    scroller.scrollTop = scroll.top;
+    scroller.scrollLeft = scroll.left;
+    if (Math.abs(scroller.scrollTop - scroll.top) > 1 && tries > 0) window.setTimeout(() => this.restoreScroll(scroll, tries - 1), 33);
+  }
+
   /** Opening `[[capture.lxshot#y=1200-2000]]` scrolls to that part. */
   setEphemeralState(state: unknown) {
     super.setEphemeralState(state);
+    const scroll = (state as { linxshotScroll?: { top?: unknown; left?: unknown } } | null)?.linxshotScroll;
+    if (scroll && typeof scroll.top === 'number' && typeof scroll.left === 'number' && typeof (state as { subpath?: unknown }).subpath !== 'string') {
+      this.restoreScroll({ top: scroll.top, left: scroll.left });
+    }
     const find = (state as { linxshotFind?: { query?: unknown; index?: unknown } } | null)?.linxshotFind;
     if (find && typeof find.query === 'string') {
       this.pendingFind = { query: find.query, index: typeof find.index === 'number' ? find.index : 0 };
@@ -1037,8 +1077,9 @@ class CaptureView extends FileView {
         // A link to a page that is also captured in the vault opens that capture here.
         linkTarget: url => {
           const key = pageKey(url);
-          // Not links to a place on the capture's own page, such as a table of contents.
-          const target = key && key !== pageKey(capture.manifest.sourceUrl) ? this.plugin.captures.find(key) : undefined;
+          // A link to a place on the capture's own page, such as a table of contents, goes there.
+          if (key && key === pageKey(capture.manifest.sourceUrl)) return this.placeTarget(file, capture, url);
+          const target = key ? this.plugin.captures.find(key) : undefined;
           if (!target || target === file) return undefined;
           return {
             label: this.plugin.pluginStrings.openLinkedCapture.replace('{name}', target.basename),

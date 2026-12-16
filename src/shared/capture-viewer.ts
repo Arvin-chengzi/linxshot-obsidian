@@ -40,8 +40,9 @@ export interface CaptureViewerHost {
 }
 
 /** A link's place in the host: `label` names it on the popup's button, `browserLabel` the
- * button that opens the page in the browser instead. */
-export interface CaptureViewerLinkTarget { label: string; browserLabel: string; open(): void }
+ * button that opens the page in the browser instead. The link is marked by `kind` with a dot:
+ * orange for another capture (the default), green for a place on the capture's own page. */
+export interface CaptureViewerLinkTarget { label: string; browserLabel: string; open(): void; kind?: 'capture' | 'place' }
 
 /** A box the host marks on the capture, such as a part quoted or embedded in a note: drawn
  * faintly, with a button at its corner named `label` that calls `open`. */
@@ -351,7 +352,10 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     const anchor = element('a', 'lxv-hotspot');
     anchor.href = link.url;
     anchor.dataset.link = String(index);
-    if (targetOf(index)) anchor.classList.add('lxv-has-target');
+    const target = targetOf(index);
+    if (target) anchor.classList.add(target.kind === 'place' ? 'lxv-has-place' : 'lxv-has-target');
+    // A link wrapped over lines has a piece on each: only the last one gets the dot.
+    if (target && wrapsOn(index)) anchor.classList.add('lxv-wraps');
     // Name the link with hidden text, not aria-label: Obsidian shows a tooltip for
     // every aria-label, and it would cover the link card.
     const name = element('span', 'lxv-sr');
@@ -366,6 +370,14 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
       anchor.style.setProperty('--lxv-c-clear', `${link.color}00`);
     }
     return anchor;
+  }
+
+  /** Whether the next link is the same one carried on, on the same line or the next. */
+  function wrapsOn(index: number): boolean {
+    const link = links[index];
+    const next = links[index + 1];
+    if (!next || next.url !== link.url) return false;
+    return next.rect.y > link.rect.y - link.rect.height / 2 && next.rect.y < link.rect.y + link.rect.height * 2;
   }
 
   function placeLink(anchor: HTMLElement, { x, y, width, height }: CaptureFileLink['rect']) {
@@ -752,9 +764,13 @@ export function mountCaptureViewer(root: HTMLElement, capture: CaptureFile, imag
     // A third of the way down, or at the top with a margin when it is taller than that.
     const y = stage.offsetTop + rect.y * scale;
     const room = scroller.clientHeight - rect.height * scale;
-    scroller.scrollTop = y - (room > scroller.clientHeight / 3 ? scroller.clientHeight / 3 : Math.max(16, room / 2));
+    const top = y - (room > scroller.clientHeight / 3 ? scroller.clientHeight / 3 : Math.max(16, room / 2));
     const x = stage.offsetLeft + rect.x * scale;
-    if (x < scroller.scrollLeft || x + rect.width * scale > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x - 16;
+    const left = x < scroller.scrollLeft || x + rect.width * scale > scroller.scrollLeft + scroller.clientWidth ? x - 16 : scroller.scrollLeft;
+    // Scrolls there, as the extension's library does, so it is clear where it went, unless the
+    // system asks for less motion.
+    const behavior: ScrollBehavior = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    scroller.scrollTo({ top, left, behavior });
   }
   scroller.addEventListener('pointerdown', () => { regionMark?.remove(); regionMark = undefined; });
 
